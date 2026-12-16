@@ -2197,7 +2197,8 @@ struct PlacementMapView: View {
     @State private var zoomFloating = 1.0
 
     /// Click/drag selects one screen; ⇧-click adds to the group selection. (Additive only — drags
-    /// also report a select, so toggling would flicker; click a lone screen to reset.)
+    /// also report a select, so toggling would flicker.) Clicking or dragging a member of the group
+    /// keeps the group, so the drag moves all of it; click a screen outside it to go back to one.
     private func select(_ id: UUID) {
         if NSEvent.modifierFlags.contains(.shift), let multi = multiSelection {
             var set = multi.wrappedValue
@@ -2210,9 +2211,20 @@ struct PlacementMapView: View {
                 multi.wrappedValue = []
                 selection?.wrappedValue = id
             }
+        } else if multiSelection?.wrappedValue.contains(id) == true {
+            return   // part of the current group: keep it (a drag moves the whole group)
         } else {
             if multiSelection?.wrappedValue.isEmpty == false { multiSelection?.wrappedValue = [] }
             selection?.wrappedValue = id
+        }
+    }
+
+    /// A dragged screen that's part of a group drags the rest of the group with it.
+    private func screenChanged(_ cfg: VirtualScreenConfig) {
+        if let group = multiSelection?.wrappedValue, group.count >= 2, group.contains(cfg.id) {
+            coordinator.groupDrag(group, moved: cfg)
+        } else {
+            coordinator.updateScreen(cfg)
         }
     }
 
@@ -2231,7 +2243,7 @@ struct PlacementMapView: View {
                  baseYaw: Self.anchoredYaw, basePitch: Self.anchoredPitch, zoom: $zoomAnchored)
             zone(title: "In view (floating)", placement: .floating, accent: .accentColor,
                  baseYaw: Self.floatYaw, basePitch: Self.floatPitch, zoom: $zoomFloating)
-            Text("Drag to position · ⇧-click to select several · scroll to pan · pinch or +/− to zoom · ⌘-drag bypasses snapping. "
+            Text("Drag to position · ⇧-click to select several (drag one to move them all) · scroll to pan · pinch or +/− to zoom · ⌘-drag bypasses snapping. "
                  + "Green = real monitor (positioning only), orange = real monitor shown in the glasses.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
@@ -2359,7 +2371,7 @@ struct PlacementMapView: View {
                                       snapEdges: coordinator.layoutSnapEdges,
                                       siblings: siblingEdges,
                                       onSelect: { select(cfg.id) },
-                                      onChange: { coordinator.updateScreen($0) },
+                                      onChange: { screenChanged($0) },
                                       onDelete: coordinator.isPhysicalScreen(cfg.id) ? nil : {
                                           if selection?.wrappedValue == cfg.id { selection?.wrappedValue = nil }
                                           multiSelection?.wrappedValue.remove(cfg.id)

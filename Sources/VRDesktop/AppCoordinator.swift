@@ -4106,6 +4106,30 @@ final class AppCoordinator: ObservableObject {
                                 vGapCM: Self.smallestGap(boxes, horizontal: false).map { $0 * 100 })
     }
 
+    /// Map drag of one screen in a group: move every member by the same yaw/pitch change.
+    func groupDrag(_ ids: Set<UUID>, moved: VirtualScreenConfig) {
+        guard var ws = editingWorkspace,
+              let old = editableScreens().first(where: { $0.id == moved.id }) else { return }
+        let dYaw = moved.yawDegrees - old.yawDegrees
+        let dPitch = moved.pitchDegrees - old.pitchDegrees
+        guard dYaw != 0 || dPitch != 0 else { updateScreen(moved); return }
+        func shift(_ c: inout VirtualScreenConfig) {
+            if c.id == moved.id { c = moved; return }
+            c.yawDegrees += dYaw
+            c.pitchDegrees = min(90, max(-90, c.pitchDegrees + dPitch))
+        }
+        for i in ws.virtualScreens.indices where ids.contains(ws.virtualScreens[i].id) {
+            shift(&ws.virtualScreens[i])
+        }
+        for key in ws.physicalInAR.keys where ids.contains(ws.physicalInAR[key]!.id) {
+            shift(&ws.physicalInAR[key]!)
+        }
+        workspaceStore.updateWorkspace(ws)
+        workspaceStore.save()
+        objectWillChange.send()
+        if arActive && editingIsActiveWorkspace { liveUpdateScreens() }
+    }
+
     func groupApply(_ ids: Set<UUID>, _ op: GroupOp) {
         var boxes = wallBoxes(ids)
         guard !boxes.isEmpty, var ws = editingWorkspace else { return }
