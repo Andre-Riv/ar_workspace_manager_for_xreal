@@ -343,6 +343,20 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
+    /// Cursor follows gaze: look at another AR screen for a moment while the mouse is idle and the
+    /// cursor jumps to where you're looking on it. Never moves the cursor while the mouse is in use.
+    @Published var cursorFollowsGaze: Bool = UserDefaults.standard.bool(forKey: "cursorFollowsGaze") {
+        didSet {
+            UserDefaults.standard.set(cursorFollowsGaze, forKey: "cursorFollowsGaze")
+            updateGazeFollow()
+        }
+    }
+    private var gazeFollowTimer: Timer?
+    private var gazeFollowCandidate: (id: UUID, since: Date)?
+    /// How long the gaze must rest on a new screen, and how long the mouse must have been still.
+    private static let gazeFollowDwell: TimeInterval = 0.35
+    private static let gazeFollowMouseIdle: TimeInterval = 0.6
+
     /// When moving a window to a screen (⌃⌥W), also resize it to fill that screen. Default on.
     @Published var fillScreenOnMove: Bool = UserDefaults.standard.object(forKey: "fillScreenOnMove") == nil
         ? true : UserDefaults.standard.bool(forKey: "fillScreenOnMove") {
@@ -1876,7 +1890,57 @@ final class AppCoordinator: ObservableObject {
         return physical.count <= 1
     }
 
+    /// Start/stop the cursor-follows-gaze poller. Light 10 Hz timer, AR only. (The panel's own
+    /// looked-at readout is paused during AR to avoid re-render judder, so this polls separately
+    /// and publishes nothing.)
+    private func updateGazeFollow() {
+        let want = arActive && cursorFollowsGaze
+        if want, gazeFollowTimer == nil {
+            gazeFollowTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.gazeFollowTick() }
+            }
+        } else if !want {
+            gazeFollowTimer?.invalidate()
+            gazeFollowTimer = nil
+            gazeFollowCandidate = nil
+        }
+    }
+
+    private func gazeFollowTick() {
+        guard arActive, cursorFollowsGaze else { updateGazeFollow(); return }
+        // Focus mode pins the cursor to one screen; a held button means a click or window drag.
+        guard focusedScreenID == nil,
+              !CGEventSource.buttonState(.combinedSessionState, button: .left),
+              !CGEventSource.buttonState(.combinedSessionState, button: .right),
+              let s = lookedAtConfig() else { gazeFollowCandidate = nil; return }
+        let target = displayID(forConfig: s)
+        guard target != 0, target != glassesDisplayID else { gazeFollowCandidate = nil; return }
+
+        // Already on that screen → nothing to do.
+        if let loc = CGEvent(source: nil)?.location {
+            var d: CGDirectDisplayID = 0
+            var n: UInt32 = 0
+            if CGGetDisplaysWithPoint(loc, 1, &d, &n) == .success, n > 0, d == target {
+                gazeFollowCandidate = nil
+                return
+            }
+        }
+        let now = Date()
+        guard let c = gazeFollowCandidate, c.id == s.id else {
+            gazeFollowCandidate = (s.id, now)
+            return
+        }
+        guard now.timeIntervalSince(c.since) >= Self.gazeFollowDwell else { return }
+        let idle = min(CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved),
+                       CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDragged),
+                       CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel))
+        guard idle >= Self.gazeFollowMouseIdle else { return }
+        gazeFollowCandidate = nil
+        if moveCursorToGaze() { DebugLog.shared.log("cursor follows gaze → '\(s.name)'") }
+    }
+
     private func updateCursorConfinement() {
+        updateGazeFollow()
         guard arActive, confineCursor else { cursorConfiner.stop(); return }
         // Focused: confine the cursor INSIDE the focused display. Otherwise keep it OFF the glasses —
         // but never when the glasses are the main/only display (nowhere to send the cursor → lock).
@@ -2724,6 +2788,28 @@ final class AppCoordinator: ObservableObject {
     @Published var labelsVisible = false
 
     /// Toggle the top-left screen-name labels in AR (⌃⌥L).
+    /// ⌃⌥G: turn cursor-follows-gaze on/off, e.g. while working on a real monitor that sits where
+    /// a virtual screen is in AR. Flashes the new state in the glasses so it's clear without the panel.
+    private var gazeFollowToastWork: DispatchWorkItem?
+    func toggleCursorFollowsGaze() {
+        cursorFollowsGaze.toggle()
+        let text = cursorFollowsGaze ? "Cursor follows gaze: ON" : "Cursor follows gaze: OFF"
+        statusMessage = text
+        DebugLog.shared.log("⌃⌥G \(text)")
+        guard arActive, let renderer, settleToast == nil else { return }
+        let ir = ImageRenderer(content: SettleToastView(text: text, warning: false))
+        ir.scale = 2
+        ir.isOpaque = false
+        if let cg = ir.cgImage { renderer.setStatusToastImage(cg) }
+        gazeFollowToastWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.settleToast == nil else { return }
+            self.renderer?.clearStatusToast()
+        }
+        gazeFollowToastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
     func toggleLabels() {
         labelsVisible.toggle()
         renderer?.showLabels = labelsVisible

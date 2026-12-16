@@ -209,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quitHotKeyRef: EventHotKeyRef?
     private var cursorInfoHotKeyRef: EventHotKeyRef?
     private var cursorToGazeHotKeyRef: EventHotKeyRef?
+    private var gazeFollowHotKeyRef: EventHotKeyRef?
     private var escDismissHotKeyRef: EventHotKeyRef?
     private var screenshotHotKeyRef: EventHotKeyRef?
     private var recordHotKeyRef: EventHotKeyRef?
@@ -243,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let windowPickerHotKeyID: UInt32 = 17
     private static let recalibrateHotKeyID: UInt32 = 18
     private static let pushToTalkHotKeyID: UInt32 = 19
+    private static let gazeFollowHotKeyID: UInt32 = 40
     // Media player: ⌃⌥1–5 = Top-left / Top-right / Bottom-left / Bottom-right / Full view,
     // ⌃⌥0 = Stop, ⌃⌥K = Play/Pause, ⌃⌥← = Rewind 10s, ⌃⌥→ = Skip 10s.
     private static let mediaPos1ID: UInt32 = 20
@@ -290,6 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     delegate.coordinator.setStereo(!delegate.coordinator.stereoEnabled)
                 case AppDelegate.cursorInfoHotKeyID: delegate.cursorInfoOverlay.toggle()
                 case AppDelegate.cursorToGazeHotKeyID: delegate.coordinator.moveCursorToGaze()
+                case AppDelegate.gazeFollowHotKeyID: delegate.coordinator.toggleCursorFollowsGaze()
                 case AppDelegate.escDismissHotKeyID: delegate.handleEscPressed()
                 case AppDelegate.screenshotHotKeyID: delegate.coordinator.takeGlassesScreenshot()
                 case AppDelegate.recordHotKeyID: delegate.coordinator.toggleRecording()
@@ -338,6 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         register(kVK_ANSI_Q, AppDelegate.quitHotKeyID, &quitHotKeyRef)
         register(kVK_ANSI_C, AppDelegate.cursorInfoHotKeyID, &cursorInfoHotKeyRef)
         register(kVK_ANSI_X, AppDelegate.cursorToGazeHotKeyID, &cursorToGazeHotKeyRef)
+        register(kVK_ANSI_G, AppDelegate.gazeFollowHotKeyID, &gazeFollowHotKeyRef)
         register(kVK_ANSI_P, AppDelegate.screenshotHotKeyID, &screenshotHotKeyRef)
         register(kVK_ANSI_R, AppDelegate.recordHotKeyID, &recordHotKeyRef)
         register(kVK_ANSI_M, AppDelegate.micMuteHotKeyID, &micMuteHotKeyRef)
@@ -524,6 +528,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Cursor & windows
         add("Where's My Cursor?  (⌃⌥C)", #selector(toggleCursorInfo), enabled: ar)
         add("Move Cursor to Gaze  (⌃⌥X)", #selector(moveCursorToGaze), enabled: ar)
+        add(coordinator.cursorFollowsGaze ? "Cursor Follows Gaze: On  (⌃⌥G)" : "Cursor Follows Gaze: Off  (⌃⌥G)",
+            #selector(toggleCursorFollowsGaze), enabled: true)
         add("Move Window to Gaze  (⌃⌥W)", #selector(menuWindowPicker), enabled: ar)
         menu.addItem(.separator())
 
@@ -574,6 +580,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @MainActor @objc private func toggleCursorInfo() { cursorInfoOverlay.toggle() }
 
     @MainActor @objc private func moveCursorToGaze() { coordinator.moveCursorToGaze() }
+
+    @MainActor @objc private func toggleCursorFollowsGaze() { coordinator.toggleCursorFollowsGaze() }
 
     @MainActor @objc private func toggleSBS() { coordinator.setStereo(!coordinator.stereoEnabled) }
 

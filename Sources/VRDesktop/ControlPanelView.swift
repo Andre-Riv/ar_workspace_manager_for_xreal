@@ -1261,6 +1261,11 @@ struct ControlPanelView: View {
                 .font(.caption)
             Toggle("Keep cursor off the AR screen", isOn: $coordinator.confineCursor)
                 .font(.caption)
+            Toggle("Cursor follows gaze (⌃⌥G)", isOn: $coordinator.cursorFollowsGaze)
+                .font(.caption)
+                .help("While AR runs: look at another screen for a moment with the mouse still, and "
+                      + "the cursor jumps to where you're looking. It never moves while you're using "
+                      + "the mouse or holding a button. ⌃⌥X still jumps it on demand.")
             Toggle("Fill the screen when moving a window (⌃⌥W)", isOn: $coordinator.fillScreenOnMove)
                 .font(.caption)
                 .help("On: a window moved with ⌃⌥W resizes to fill the target screen. Off: it keeps "
