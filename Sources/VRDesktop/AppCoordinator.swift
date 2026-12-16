@@ -2239,10 +2239,24 @@ final class AppCoordinator: ObservableObject {
 
     func toggleAR() {
         if arActive { stopAR(); return }
+        startARFromToggle(allowUnmirror: true)
+    }
+
+    /// Find the glasses (or a stand-in output) and start AR. If nothing is found but displays are
+    /// mirrored, the glasses are probably folded into a mirror set (a mirror slave has no NSScreen of
+    /// its own): break mirroring, let the screen list rebuild, then try once more.
+    private func startARFromToggle(allowUnmirror: Bool) {
         let id = glassesScreenID()
             ?? NSScreen.screens.first(where: { $0 != NSScreen.main }).map { Self.screenDisplayID($0) }
         if let id, let screen = NSScreen.screens.first(where: { Self.screenDisplayID($0) == id }) {
             startAR(on: screen)
+        } else if allowUnmirror, stopMirroring() {
+            DebugLog.shared.log("Start AR: no output screen while mirrored — unmirrored, retrying")
+            statusMessage = "Glasses were mirrored — switched to extended, starting AR…"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self, !self.arActive else { return }
+                self.startARFromToggle(allowUnmirror: false)
+            }
         } else {
             statusMessage = "No glasses / output display found"
         }
@@ -3867,7 +3881,15 @@ final class AppCoordinator: ObservableObject {
     /// shouldn't kill the session, only a display that's still gone a moment later.
     private func handleScreenChange() {
         guard arActive, glassesDisplayID != 0, !switchingDisplayMode else { return }
-        guard !NSScreen.screens.contains(where: { Self.screenDisplayID($0) == glassesDisplayID }) else { return }
+        // A monitor that starts mirroring the glasses mid-session leaves the glasses on screen (they're
+        // the mirror master), so check for that on every change, not only when the glasses vanish.
+        if NSScreen.screens.contains(where: { Self.screenDisplayID($0) == glassesDisplayID }) {
+            if unmirrorGlassesIfNeeded() {
+                let gid = glassesDisplayID
+                DebugLog.shared.log("A display started mirroring output display \(gid) — unmirrored")
+            }
+            return
+        }
         // Still plugged in but folded into a mirror set: macOS restored a remembered arrangement
         // (e.g. glasses mirroring the main monitor) when our virtual displays appeared. A mirror
         // slave has no NSScreen of its own, so this looks like an unplug — break the mirror instead.
