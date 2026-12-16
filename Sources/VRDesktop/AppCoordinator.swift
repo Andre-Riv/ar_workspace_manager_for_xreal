@@ -2819,24 +2819,46 @@ final class AppCoordinator: ObservableObject {
     /// Toggle the top-left screen-name labels in AR (⌃⌥L).
     /// ⌃⌥G: turn cursor-follows-gaze on/off, e.g. while working on a real monitor that sits where
     /// a virtual screen is in AR. Flashes the new state in the glasses so it's clear without the panel.
-    private var gazeFollowToastWork: DispatchWorkItem?
     func toggleCursorFollowsGaze() {
         cursorFollowsGaze.toggle()
         let text = cursorFollowsGaze ? "Cursor follows gaze: ON" : "Cursor follows gaze: OFF"
         statusMessage = text
         DebugLog.shared.log("⌃⌥G \(text)")
+        flashGlassesToast(text)
+    }
+
+    /// ⌃⌥⇧1–9: show workspace N (list order). Works with AR off too (sets the next one to show).
+    func displayWorkspace(atIndex i: Int) {
+        let list = workspaceStore.workspaces
+        guard list.indices.contains(i) else {
+            statusMessage = "No workspace \(i + 1)"
+            flashGlassesToast("No workspace \(i + 1)")
+            return
+        }
+        let ws = list[i]
+        let text = "Workspace \(i + 1): \(ws.name)"
+        statusMessage = text
+        DebugLog.shared.log("⌃⌥⇧\(i + 1) → \(ws.name)")
+        setDisplayedWorkspace(ws.id)
+        flashGlassesToast(text)
+    }
+
+    /// Briefly show a short message in the glasses (bottom-centre toast slot), unless a settle
+    /// toast is up. Only while AR runs — the desktop control panel has its own status line.
+    private var glassesToastWork: DispatchWorkItem?
+    private func flashGlassesToast(_ text: String, seconds: Double = 1.5) {
         guard arActive, let renderer, settleToast == nil else { return }
         let ir = ImageRenderer(content: SettleToastView(text: text, warning: false))
         ir.scale = 2
         ir.isOpaque = false
         if let cg = ir.cgImage { renderer.setStatusToastImage(cg) }
-        gazeFollowToastWork?.cancel()
+        glassesToastWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.settleToast == nil else { return }
             self.renderer?.clearStatusToast()
         }
-        gazeFollowToastWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+        glassesToastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     func toggleLabels() {

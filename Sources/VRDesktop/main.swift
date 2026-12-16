@@ -245,6 +245,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let recalibrateHotKeyID: UInt32 = 18
     private static let pushToTalkHotKeyID: UInt32 = 19
     private static let gazeFollowHotKeyID: UInt32 = 40
+    /// ⌃⌥⇧1–9 → show workspace 1–9: ids 41…49.
+    private static let workspaceHotKeyBase: UInt32 = 41
+    private var workspaceHotKeyRefs: [EventHotKeyRef?] = Array(repeating: nil, count: 9)
     // Media player: ⌃⌥1–5 = Top-left / Top-right / Bottom-left / Bottom-right / Full view,
     // ⌃⌥0 = Stop, ⌃⌥K = Play/Pause, ⌃⌥← = Rewind 10s, ⌃⌥→ = Skip 10s.
     private static let mediaPos1ID: UInt32 = 20
@@ -282,7 +285,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     AppDelegate.recalibrateHotKeyID, AppDelegate.escDismissHotKeyID,
                     AppDelegate.pushToTalkHotKeyID,
                 ]
-                guard delegate.coordinator.arActive || alwaysAllowed.contains(hotKeyID.id) else { return }
+                let workspaceKeys = AppDelegate.workspaceHotKeyBase..<(AppDelegate.workspaceHotKeyBase + 9)
+                guard delegate.coordinator.arActive || alwaysAllowed.contains(hotKeyID.id)
+                        || workspaceKeys.contains(hotKeyID.id) else { return }
+                if workspaceKeys.contains(hotKeyID.id) {
+                    delegate.coordinator.displayWorkspace(
+                        atIndex: Int(hotKeyID.id - AppDelegate.workspaceHotKeyBase))
+                    return
+                }
                 switch hotKeyID.id {
                 case AppDelegate.recenterHotKeyID: delegate.coordinator.recenter()
                 case AppDelegate.stopARHotKeyID: delegate.coordinator.stopAR()
@@ -342,6 +352,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         register(kVK_ANSI_C, AppDelegate.cursorInfoHotKeyID, &cursorInfoHotKeyRef)
         register(kVK_ANSI_X, AppDelegate.cursorToGazeHotKeyID, &cursorToGazeHotKeyRef)
         register(kVK_ANSI_G, AppDelegate.gazeFollowHotKeyID, &gazeFollowHotKeyRef)
+        // ⌃⌥⇧1–9: switch workspace (shift keeps them clear of the ⌃⌥1–5 media slots).
+        let digitKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+                         kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+        for (i, key) in digitKeys.enumerated() {
+            let id = AppDelegate.workspaceHotKeyBase + UInt32(i)
+            let status = RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey | shiftKey),
+                                             EventHotKeyID(signature: AppDelegate.hotKeySignature, id: id),
+                                             GetEventDispatcherTarget(), 0, &workspaceHotKeyRefs[i])
+            if status != noErr { NSLog("Global hotkey \(id) registration failed: \(status)") }
+        }
         register(kVK_ANSI_P, AppDelegate.screenshotHotKeyID, &screenshotHotKeyRef)
         register(kVK_ANSI_R, AppDelegate.recordHotKeyID, &recordHotKeyRef)
         register(kVK_ANSI_M, AppDelegate.micMuteHotKeyID, &micMuteHotKeyRef)
