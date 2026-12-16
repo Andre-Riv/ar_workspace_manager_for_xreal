@@ -1912,6 +1912,7 @@ final class AppCoordinator: ObservableObject {
         guard focusedScreenID == nil,
               !CGEventSource.buttonState(.combinedSessionState, button: .left),
               !CGEventSource.buttonState(.combinedSessionState, button: .right),
+              !gazeIsOnRealMonitor(),
               let s = lookedAtConfig() else { gazeFollowCandidate = nil; return }
         let target = displayID(forConfig: s)
         guard target != 0, target != glassesDisplayID else { gazeFollowCandidate = nil; return }
@@ -1937,6 +1938,34 @@ final class AppCoordinator: ObservableObject {
         guard idle >= Self.gazeFollowMouseIdle else { return }
         gazeFollowCandidate = nil
         if moveCursorToGaze() { DebugLog.shared.log("cursor follows gaze → '\(s.name)'") }
+    }
+
+    /// True when the head points at a real monitor used for positioning only (green in the layout
+    /// map) — you're looking at the physical screen, not an AR one — so cursor-follow holds off.
+    /// If that direction also has an AR screen, it only holds off while the cursor is already on the
+    /// monitor (you're working there); otherwise the AR screen wins as before.
+    private func gazeIsOnRealMonitor() -> Bool {
+        guard let ws = workspaceStore.activeWorkspace else { return false }
+        let head = IMUService.shared.poseStore.latest().orientation
+        let f = simd_normalize(head.act(SIMD3<Float>(0, 0, -1)))
+        let gYaw = Double(atan2(-f.x, -f.z)) * 180 / .pi       // positive = left, like config yaw
+        let gPitch = Double(asin(max(-1, min(1, f.y)))) * 180 / .pi
+        func inside(_ c: VirtualScreenConfig) -> Bool {
+            let a = LayoutGeometry.angularSize(c)
+            var dYaw = abs(gYaw - c.yawDegrees)
+            if dYaw > 180 { dYaw = 360 - dYaw }
+            return dYaw <= a.w / 2 && abs(gPitch - c.pitchDegrees) <= a.h / 2
+        }
+        guard let (key, _) = ws.physicalInAR.first(where: {
+            !$0.value.showInAR && isLayoutPhysical(uuid: $0.key) && inside($0.value)
+        }) else { return false }
+        let onAR = ws.virtualScreens.contains { $0.showInAR && $0.placement == .anchored && inside($0) }
+        guard onAR else { return true }
+        guard let monitor = Self.resolvePhysicalDisplay(uuidString: key),
+              let loc = CGEvent(source: nil)?.location else { return false }
+        var d: CGDirectDisplayID = 0
+        var n: UInt32 = 0
+        return CGGetDisplaysWithPoint(loc, 1, &d, &n) == .success && n > 0 && d == monitor
     }
 
     private func updateCursorConfinement() {
