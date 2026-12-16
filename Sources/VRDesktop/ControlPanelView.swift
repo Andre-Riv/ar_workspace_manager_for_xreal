@@ -1394,6 +1394,24 @@ struct ControlPanelView: View {
                 .help("While AR runs: look at another screen for a moment with the mouse still, and "
                       + "the cursor jumps to where you're looking. It never moves while you're using "
                       + "the mouse or holding a button. ⌃⌥X still jumps it on demand.")
+            if coordinator.cursorFollowsGaze {
+                HStack {
+                    Text("Look for").font(.caption).frame(width: 90, alignment: .leading)
+                    Slider(value: $coordinator.gazeFollowDwell, in: 0.1...1.5)
+                    Text(String(format: "%.2f s", coordinator.gazeFollowDwell))
+                        .font(.caption).monospacedDigit().frame(width: 50, alignment: .trailing)
+                }
+                .padding(.leading, 18)
+                .help("How long you must look at another screen before the cursor follows. Longer = calmer.")
+                HStack {
+                    Text("Mouse still for").font(.caption).frame(width: 90, alignment: .leading)
+                    Slider(value: $coordinator.gazeFollowMouseIdle, in: 0.2...2)
+                    Text(String(format: "%.2f s", coordinator.gazeFollowMouseIdle))
+                        .font(.caption).monospacedDigit().frame(width: 50, alignment: .trailing)
+                }
+                .padding(.leading, 18)
+                .help("How long the mouse must be untouched before the cursor follows. Longer = less likely to interrupt you.")
+            }
             Toggle("Fill the screen when moving a window (⌃⌥W)", isOn: $coordinator.fillScreenOnMove)
                 .font(.caption)
                 .help("On: a window moved with ⌃⌥W resizes to fill the target screen. Off: it keeps "

@@ -353,9 +353,16 @@ final class AppCoordinator: ObservableObject {
     }
     private var gazeFollowTimer: Timer?
     private var gazeFollowCandidate: (id: UUID, since: Date)?
-    /// How long the gaze must rest on a new screen, and how long the mouse must have been still.
-    private static let gazeFollowDwell: TimeInterval = 0.35
-    private static let gazeFollowMouseIdle: TimeInterval = 0.6
+    /// How long the gaze must rest on a new screen before the cursor follows (seconds).
+    @Published var gazeFollowDwell: Double = UserDefaults.standard.object(forKey: "gazeFollowDwell") == nil
+        ? 0.35 : UserDefaults.standard.double(forKey: "gazeFollowDwell") {
+        didSet { UserDefaults.standard.set(gazeFollowDwell, forKey: "gazeFollowDwell") }
+    }
+    /// How long the mouse must have been still before the cursor follows (seconds).
+    @Published var gazeFollowMouseIdle: Double = UserDefaults.standard.object(forKey: "gazeFollowMouseIdle") == nil
+        ? 0.6 : UserDefaults.standard.double(forKey: "gazeFollowMouseIdle") {
+        didSet { UserDefaults.standard.set(gazeFollowMouseIdle, forKey: "gazeFollowMouseIdle") }
+    }
 
     /// When moving a window to a screen (⌃⌥W), also resize it to fill that screen. Default on.
     @Published var fillScreenOnMove: Bool = UserDefaults.standard.object(forKey: "fillScreenOnMove") == nil
@@ -1931,11 +1938,11 @@ final class AppCoordinator: ObservableObject {
             gazeFollowCandidate = (s.id, now)
             return
         }
-        guard now.timeIntervalSince(c.since) >= Self.gazeFollowDwell else { return }
+        guard now.timeIntervalSince(c.since) >= gazeFollowDwell else { return }
         let idle = min(CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved),
                        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDragged),
                        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel))
-        guard idle >= Self.gazeFollowMouseIdle else { return }
+        guard idle >= gazeFollowMouseIdle else { return }
         gazeFollowCandidate = nil
         if moveCursorToGaze() { DebugLog.shared.log("cursor follows gaze → '\(s.name)'") }
     }
