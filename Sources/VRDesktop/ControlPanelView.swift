@@ -15,6 +15,8 @@ struct ControlPanelView: View {
     @State private var settingsTab: SettingsTab = .general
     @State private var selectedHUDID: UUID?
     @State private var selectedDisplayID: UUID?
+    /// Several screens selected together (⇧-click / Select all) for group editing.
+    @State private var groupSelection: Set<UUID> = []
 
     var body: some View {
         HStack(spacing: 0) {
@@ -342,6 +344,14 @@ struct ControlPanelView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
                             addDisplayMenu
+                            Button("Select all") {
+                                let ids = coordinator.editableScreens()
+                                    .filter { !coordinator.isPhysicalScreen($0.id) && $0.placement == .anchored }
+                                    .map(\.id)
+                                if ids.count >= 2 { groupSelection = Set(ids); selectedDisplayID = nil }
+                                else { groupSelection = []; selectedDisplayID = ids.first }
+                            }
+                            .help("Select every screen in this workspace to edit them together. ⇧-click screens to pick several.")
                             Spacer()
                             Toggle("Snap 5°", isOn: $coordinator.layoutSnapAngle)
                                 .toggleStyle(.checkbox).font(.caption)
@@ -351,7 +361,8 @@ struct ControlPanelView: View {
                                 .help("Dragged screens align to other screens' edges and centers (hold ⌘ to bypass).")
                         }
                         .controlSize(.small)
-                        PlacementMapView(coordinator: coordinator, selection: $selectedDisplayID)
+                        PlacementMapView(coordinator: coordinator, selection: $selectedDisplayID,
+                                         multiSelection: $groupSelection)
                         Divider()
                         wideCanvasControls
                     }
@@ -404,7 +415,8 @@ struct ControlPanelView: View {
                     Text("Workspace").font(.caption).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
                     Picker("", selection: Binding(
                         get: { coordinator.editingWorkspace?.id },
-                        set: { coordinator.selectWorkspace($0); selectedDisplayID = nil; syncWorkspaceName() }
+                        set: { coordinator.selectWorkspace($0); selectedDisplayID = nil; groupSelection = []
+                               syncWorkspaceName() }
                     )) {
                         ForEach(coordinator.workspaceStore.workspaces) { ws in
                             Text(ws.name).tag(UUID?.some(ws.id))
@@ -458,7 +470,9 @@ struct ControlPanelView: View {
     }
 
     @ViewBuilder private var selectedDisplayDetail: some View {
-        if let id = selectedDisplayID, let screen = coordinator.editableScreens().first(where: { $0.id == id }) {
+        if groupSelection.count >= 2 {
+            groupDetail(groupSelection)
+        } else if let id = selectedDisplayID, let screen = coordinator.editableScreens().first(where: { $0.id == id }) {
             card("Display · \(screen.name)", "display") {
                 VStack(alignment: .leading, spacing: 8) {
                     ScreenRow(initial: screen, isPhysical: isPhysical(id),
@@ -479,6 +493,64 @@ struct ControlPanelView: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             }
+        }
+    }
+
+    /// Group controls: every change applies to all selected screens, mirrored around the group's
+    /// centre (sizes grow outward, gaps open symmetrically), live in AR.
+    @ViewBuilder private func groupDetail(_ ids: Set<UUID>) -> some View {
+        let names = coordinator.editableScreens().filter { ids.contains($0.id) }.map(\.name)
+        card("Group · \(ids.count) screens", "square.grid.2x2") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(names.joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Changes apply to all selected screens, mirrored around the group's centre.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                if let st = coordinator.groupState(ids) {
+                    groupSlider("Size", value: st.scale, range: 0.3...1.5, format: "%.2f×") {
+                        coordinator.groupApply(ids, .scale($0))
+                    }
+                    groupSlider("Distance", value: st.distance, range: 0.5...4, format: "%.2f m") {
+                        coordinator.groupApply(ids, .distance($0))
+                    }
+                    if let g = st.hGapCM {
+                        groupSlider("Horizontal gap", value: g, range: 0...30, format: "%.1f cm") {
+                            coordinator.groupApply(ids, .hGap($0))
+                        }
+                    }
+                    if let g = st.vGapCM {
+                        groupSlider("Vertical gap", value: g, range: 0...30, format: "%.1f cm") {
+                            coordinator.groupApply(ids, .vGap($0))
+                        }
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text("Move").frame(width: 110, alignment: .leading).font(.caption)
+                    Button { coordinator.groupApply(ids, .move(dx: -0.02, dy: 0)) } label: { Image(systemName: "arrow.left") }
+                    Button { coordinator.groupApply(ids, .move(dx: 0.02, dy: 0)) } label: { Image(systemName: "arrow.right") }
+                    Button { coordinator.groupApply(ids, .move(dx: 0, dy: 0.02)) } label: { Image(systemName: "arrow.up") }
+                    Button { coordinator.groupApply(ids, .move(dx: 0, dy: -0.02)) } label: { Image(systemName: "arrow.down") }
+                    Button("Centre") { coordinator.groupApply(ids, .centre) }
+                        .help("Centre the group straight ahead")
+                }
+                .controlSize(.small)
+                .help("Nudge the whole group 2 cm at a time")
+                HStack {
+                    Spacer()
+                    Button("Clear selection") { groupSelection = [] }.controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func groupSlider(_ label: String, value: Double, range: ClosedRange<Double>, format: String,
+                             set: @escaping (Double) -> Void) -> some View {
+        HStack {
+            Text(label).frame(width: 110, alignment: .leading).font(.caption)
+            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, value)) }, set: set),
+                   in: range)
+            Text(String(format: format, value))
+                .frame(width: 60, alignment: .trailing).font(.caption).monospacedDigit()
         }
     }
 
@@ -2119,8 +2191,30 @@ struct PlacementMapView: View {
     @ObservedObject var coordinator: AppCoordinator
     /// Optional click-to-select of a screen (used by the Workspace editor).
     var selection: Binding<UUID?>? = nil
+    /// Optional multi-select (⇧-click) for group editing; plain click/drag selects one screen.
+    var multiSelection: Binding<Set<UUID>>? = nil
     @State private var zoomAnchored = 1.0
     @State private var zoomFloating = 1.0
+
+    /// Click/drag selects one screen; ⇧-click adds to the group selection. (Additive only — drags
+    /// also report a select, so toggling would flicker; click a lone screen to reset.)
+    private func select(_ id: UUID) {
+        if NSEvent.modifierFlags.contains(.shift), let multi = multiSelection {
+            var set = multi.wrappedValue
+            if let cur = selection?.wrappedValue { set.insert(cur) }
+            set.insert(id)
+            if set.count >= 2 {
+                multi.wrappedValue = set
+                selection?.wrappedValue = nil
+            } else {
+                multi.wrappedValue = []
+                selection?.wrappedValue = id
+            }
+        } else {
+            if multiSelection?.wrappedValue.isEmpty == false { multiSelection?.wrappedValue = [] }
+            selection?.wrappedValue = id
+        }
+    }
 
     // Base half-ranges (degrees). Anchored covers the full sphere; floating only the FOV + margin.
     private static let anchoredYaw = 180.0, anchoredPitch = 90.0
@@ -2137,7 +2231,7 @@ struct PlacementMapView: View {
                  baseYaw: Self.anchoredYaw, basePitch: Self.anchoredPitch, zoom: $zoomAnchored)
             zone(title: "In view (floating)", placement: .floating, accent: .accentColor,
                  baseYaw: Self.floatYaw, basePitch: Self.floatPitch, zoom: $zoomFloating)
-            Text("Drag to position · scroll to pan · pinch or +/− to zoom · ⌘-drag bypasses snapping. "
+            Text("Drag to position · ⇧-click to select several · scroll to pan · pinch or +/− to zoom · ⌘-drag bypasses snapping. "
                  + "Green = real monitor (positioning only), orange = real monitor shown in the glasses.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
@@ -2259,14 +2353,16 @@ struct PlacementMapView: View {
                                       coordinateSpace: spaceName, accent: boxAccent, pxPerDeg: ppd,
                                       yawRange: baseYaw, pitchRange: basePitch,
                                       lookedAt: coordinator.lookedAtScreenID == cfg.id,
-                                      selected: selection?.wrappedValue == cfg.id,
+                                      selected: selection?.wrappedValue == cfg.id
+                                          || (multiSelection?.wrappedValue.contains(cfg.id) ?? false),
                                       snapAngle: coordinator.layoutSnapAngle,
                                       snapEdges: coordinator.layoutSnapEdges,
                                       siblings: siblingEdges,
-                                      onSelect: { selection?.wrappedValue = cfg.id },
+                                      onSelect: { select(cfg.id) },
                                       onChange: { coordinator.updateScreen($0) },
                                       onDelete: coordinator.isPhysicalScreen(cfg.id) ? nil : {
                                           if selection?.wrappedValue == cfg.id { selection?.wrappedValue = nil }
+                                          multiSelection?.wrappedValue.remove(cfg.id)
                                           coordinator.removeScreen(id: cfg.id)
                                       })
                         }

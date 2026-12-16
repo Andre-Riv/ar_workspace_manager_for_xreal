@@ -3987,6 +3987,129 @@ final class AppCoordinator: ObservableObject {
         liveUpdateScreens()
     }
 
+    // MARK: Group editing (several screens changed together, mirrored around the group's centre)
+
+    /// Current shared values for a selection of screens, for the group controls.
+    struct GroupLayoutState {
+        var scale: Double        // average size multiplier
+        var distance: Double     // average distance, metres
+        var hGapCM: Double?      // smallest gap between side-by-side screens (nil if none)
+        var vGapCM: Double?      // smallest gap between stacked screens (nil if none)
+    }
+
+    enum GroupOp {
+        case scale(Double)                 // set the (average) size multiplier
+        case distance(Double)              // set the (average) distance, metres
+        case hGap(Double), vGap(Double)    // set the gap, cm
+        case move(dx: Double, dy: Double)  // shift the whole group, metres (x right, y up)
+        case centre                        // centre the group straight ahead
+    }
+
+    /// A screen in "wall" coordinates (see WallGeometry): centre (x, y) in metres on the plane at
+    /// its distance, plus its size in metres. Group edits happen here, so gaps and mirroring are
+    /// exact on flat/sphere/corner walls (and a close approximation for screens that face you).
+    private struct WallBox {
+        let id: UUID
+        var x, y, w, h, d, scale: Double
+        var minX: Double { x - w / 2 }; var maxX: Double { x + w / 2 }
+        var minY: Double { y - h / 2 }; var maxY: Double { y + h / 2 }
+    }
+
+    private func wallBoxes(_ ids: Set<UUID>) -> [WallBox] {
+        editableScreens().filter { ids.contains($0.id) }.map { s in
+            let w = Double(s.width) / 1920.0 * 1.6 * s.scale
+            let h = w / (Double(s.width) / Double(max(1, s.height)))
+            let c = WallGeometry.centre(yaw: Float(s.yawDegrees * .pi / 180),
+                                        pitch: Float(s.pitchDegrees * .pi / 180),
+                                        distance: Float(s.distanceMeters))
+            return WallBox(id: s.id, x: Double(c.x), y: Double(c.y), w: w, h: h,
+                           d: s.distanceMeters, scale: s.scale)
+        }
+    }
+
+    /// Smallest gap between neighbours along one axis (only pairs that overlap on the other axis).
+    private static func smallestGap(_ boxes: [WallBox], horizontal: Bool) -> Double? {
+        var best: Double?
+        for i in boxes.indices {
+            for j in boxes.indices where j > i {
+                let a = boxes[i], b = boxes[j]
+                let overlap = horizontal ? min(a.maxY, b.maxY) - max(a.minY, b.minY)
+                                         : min(a.maxX, b.maxX) - max(a.minX, b.minX)
+                guard overlap > 0.02 else { continue }
+                let gap = horizontal ? max(b.minX - a.maxX, a.minX - b.maxX)
+                                     : max(b.minY - a.maxY, a.minY - b.maxY)
+                guard gap > -0.05 else { continue }   // ignore heavily overlapping pairs
+                best = min(best ?? gap, gap)
+            }
+        }
+        return best
+    }
+
+    func groupState(_ ids: Set<UUID>) -> GroupLayoutState? {
+        let boxes = wallBoxes(ids)
+        guard !boxes.isEmpty else { return nil }
+        let n = Double(boxes.count)
+        return GroupLayoutState(scale: boxes.map(\.scale).reduce(0, +) / n,
+                                distance: boxes.map(\.d).reduce(0, +) / n,
+                                hGapCM: Self.smallestGap(boxes, horizontal: true).map { $0 * 100 },
+                                vGapCM: Self.smallestGap(boxes, horizontal: false).map { $0 * 100 })
+    }
+
+    func groupApply(_ ids: Set<UUID>, _ op: GroupOp) {
+        var boxes = wallBoxes(ids)
+        guard !boxes.isEmpty, var ws = editingWorkspace else { return }
+        // Group centre = centre of the bounding box, so mirrored edits stay symmetric.
+        let cx = (boxes.map(\.minX).min()! + boxes.map(\.maxX).max()!) / 2
+        let cy = (boxes.map(\.minY).min()! + boxes.map(\.maxY).max()!) / 2
+        func side(_ v: Double) -> Double { abs(v) < 0.005 ? 0 : (v < 0 ? -1 : 1) }
+        let state = groupState(ids)
+
+        for i in boxes.indices {
+            var b = boxes[i]
+            let dx = b.x - cx, dy = b.y - cy
+            switch op {
+            case .scale(let target):
+                let k = max(0.05, target) / max(0.01, state?.scale ?? 1)
+                let w2 = b.w * k, h2 = b.h * k
+                b.x += side(dx) * (w2 - b.w) / 2      // grow outward, keeping the gaps
+                b.y += side(dy) * (h2 - b.h) / 2
+                b.w = w2; b.h = h2; b.scale *= k
+            case .distance(let target):
+                b.d = max(0.3, b.d + (target - (state?.distance ?? b.d)))
+            case .hGap(let targetCM):
+                if let cur = state?.hGapCM { b.x += side(dx) * (targetCM - cur) / 100 / 2 }
+            case .vGap(let targetCM):
+                if let cur = state?.vGapCM { b.y += side(dy) * (targetCM - cur) / 100 / 2 }
+            case .move(let mx, let my):
+                b.x += mx; b.y += my
+            case .centre:
+                b.x -= cx; b.y -= cy
+            }
+            boxes[i] = b
+        }
+
+        // Back to yaw/pitch (inverse of WallGeometry.centre: x = −d·tan(yaw), y = d·tan(pitch)/cos(yaw)).
+        func write(_ cfg: inout VirtualScreenConfig, _ b: WallBox) {
+            let yaw = atan2(-b.x, b.d)
+            let pitch = atan(b.y * cos(yaw) / b.d)
+            cfg.yawDegrees = (yaw * 180 / .pi * 100).rounded() / 100
+            cfg.pitchDegrees = (pitch * 180 / .pi * 100).rounded() / 100
+            cfg.distanceMeters = (b.d * 1000).rounded() / 1000
+            cfg.scale = (b.scale * 1000).rounded() / 1000
+        }
+        for b in boxes {
+            if let i = ws.virtualScreens.firstIndex(where: { $0.id == b.id }) {
+                write(&ws.virtualScreens[i], b)
+            } else if let key = ws.physicalInAR.first(where: { $0.value.id == b.id })?.key {
+                write(&ws.physicalInAR[key]!, b)
+            }
+        }
+        workspaceStore.updateWorkspace(ws)
+        workspaceStore.save()
+        objectWillChange.send()
+        if arActive && editingIsActiveWorkspace { liveUpdateScreens() }
+    }
+
     func removeScreen(id: UUID) {
         guard var ws = editingWorkspace else { return }
         if let idx = ws.virtualScreens.firstIndex(where: { $0.id == id }) {
