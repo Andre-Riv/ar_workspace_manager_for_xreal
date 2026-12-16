@@ -1089,7 +1089,9 @@ final class AppCoordinator: ObservableObject {
     @Published var updateInstalling = false
     @Published var updateInstallStatus: String?
 
-    private static let updateRepo = "dripster82/ar_workspace_manager_for_xreal"
+    // Custom build: check our fork, not upstream, so the in-app updater never offers to swap this
+    // build for an official release. Publish a release on the fork to use the updater again.
+    private static let updateRepo = "Andre-Riv/ar_workspace_manager_for_xreal"
 
     /// The real bundled version (CFBundleShortVersionString), e.g. "0.4".
     var bundleVersion: String {
