@@ -91,7 +91,7 @@ public enum WallGeometry {
 
 public struct SceneScreen: Identifiable {
     public let id: UUID
-    public var yaw: Float           // radians, negative = left
+    public var yaw: Float           // radians, positive = left
     public var pitch: Float         // radians
     public var distance: Float      // meters
     public var widthMeters: Float   // apparent width at `distance`
