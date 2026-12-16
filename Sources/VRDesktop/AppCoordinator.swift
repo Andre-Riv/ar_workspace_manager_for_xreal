@@ -3714,6 +3714,72 @@ final class AppCoordinator: ObservableObject {
         objectWillChange.send()
     }
 
+    // MARK: User templates (a tuned workspace saved for reuse; listed in the ⊞ template menu)
+
+    @Published private(set) var userTemplates: [Workspace] = AppCoordinator.loadUserTemplates()
+
+    private static var userTemplatesURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("AR Workspace Manager", isDirectory: true)
+            .appendingPathComponent("user-templates.json")
+    }
+
+    private static func loadUserTemplates() -> [Workspace] {
+        guard let data = try? Data(contentsOf: userTemplatesURL),
+              let list = try? JSONDecoder().decode([Workspace].self, from: data) else { return [] }
+        return list
+    }
+
+    private func saveUserTemplates() {
+        do {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try FileManager.default.createDirectory(at: Self.userTemplatesURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try enc.encode(userTemplates).write(to: Self.userTemplatesURL, options: .atomic)
+        } catch {
+            statusMessage = "Couldn't save templates: \(error.localizedDescription)"
+        }
+    }
+
+    /// A copy of `ws` with fresh ids and no physical monitors (those are machine-specific and get
+    /// re-injected for whichever workspace is created from the template).
+    private static func freshCopy(of ws: Workspace) -> Workspace {
+        var c = ws
+        c.id = UUID()
+        c.physicalInAR = [:]
+        c.virtualScreens = c.virtualScreens.map { var s = $0; s.id = UUID(); return s }
+        return c
+    }
+
+    /// Save the workspace being edited as a template (replacing a template of the same name).
+    func saveEditingWorkspaceAsTemplate() {
+        guard let ws = editingWorkspace else { return }
+        let t = Self.freshCopy(of: ws)
+        userTemplates.removeAll { $0.name == t.name }
+        userTemplates.append(t)
+        saveUserTemplates()
+        statusMessage = "Saved “\(t.name)” as a template"
+    }
+
+    func addWorkspaceFromUserTemplate(_ template: Workspace) {
+        let ws = Self.freshCopy(of: template)
+        workspaceStore.append(ws)
+        editingWorkspaceID = ws.id
+        syncPhysicalMonitors()
+        if var created = workspaceStore.workspace(ws.id) {
+            arrangePhysicalBelowVirtual(&created)
+            workspaceStore.updateWorkspace(created)
+        }
+        workspaceStore.save()
+        objectWillChange.send()
+    }
+
+    func deleteUserTemplate(id: UUID) {
+        userTemplates.removeAll { $0.id == id }
+        saveUserTemplates()
+    }
+
     /// How the workspace's anchored screens are shaped.
     enum WallShape: String, CaseIterable, Identifiable {
         case facing, flat, sphere, corner

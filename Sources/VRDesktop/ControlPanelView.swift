@@ -480,6 +480,23 @@ struct ControlPanelView: View {
                                 }
                             }
                         }
+                        Section("Your templates") {
+                            ForEach(coordinator.userTemplates) { t in
+                                Button(t.name) {
+                                    coordinator.addWorkspaceFromUserTemplate(t); syncWorkspaceName()
+                                }
+                            }
+                            Button("Save this workspace as a template") {
+                                coordinator.saveEditingWorkspaceAsTemplate()
+                            }
+                            if !coordinator.userTemplates.isEmpty {
+                                Menu("Remove a template") {
+                                    ForEach(coordinator.userTemplates) { t in
+                                        Button(t.name) { coordinator.deleteUserTemplate(id: t.id) }
+                                    }
+                                }
+                            }
+                        }
                     } label: {
                         Image(systemName: "square.grid.2x2")
                     }
