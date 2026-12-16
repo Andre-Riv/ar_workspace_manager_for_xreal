@@ -372,6 +372,45 @@ struct ControlPanelView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
+        .onAppear { installNudgeKeys(); syncNudgeTargets() }
+        .onDisappear { removeNudgeKeys(); coordinator.nudgeTargets = [] }
+        .onChange(of: selectedDisplayID) { _ in syncNudgeTargets() }
+        .onChange(of: groupSelection) { _ in syncNudgeTargets() }
+    }
+
+    // Arrow keys nudge the selected screen(s) on the Workspace page: 1 cm, ⇧ = 5 cm. Uses the group
+    // move (wall coordinates), so it works the same for one screen or several.
+    @State private var nudgeMonitor: Any?
+
+    private func syncNudgeTargets() {
+        coordinator.nudgeTargets = groupSelection.count >= 2 ? groupSelection
+            : (selectedDisplayID.map { [$0] } ?? [])
+    }
+
+    private func installNudgeKeys() {
+        guard nudgeMonitor == nil else { return }
+        nudgeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [coordinator] e in
+            let targets = coordinator.nudgeTargets
+            guard !targets.isEmpty,
+                  e.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                  !(e.window?.firstResponder is NSText) else { return e }   // typing in a field
+            let step = e.modifierFlags.contains(.shift) ? 0.05 : 0.01
+            let move: (Double, Double)
+            switch e.keyCode {
+            case 123: move = (-step, 0)   // ←
+            case 124: move = (step, 0)    // →
+            case 125: move = (0, -step)   // ↓
+            case 126: move = (0, step)    // ↑
+            default: return e
+            }
+            coordinator.groupApply(targets, .move(dx: move.0, dy: move.1))
+            return nil
+        }
+    }
+
+    private func removeNudgeKeys() {
+        if let m = nudgeMonitor { NSEvent.removeMonitor(m) }
+        nudgeMonitor = nil
     }
 
     /// "Add Display" → pops a resolution picker; the first item is the main physical display's
@@ -2243,7 +2282,7 @@ struct PlacementMapView: View {
                  baseYaw: Self.anchoredYaw, basePitch: Self.anchoredPitch, zoom: $zoomAnchored)
             zone(title: "In view (floating)", placement: .floating, accent: .accentColor,
                  baseYaw: Self.floatYaw, basePitch: Self.floatPitch, zoom: $zoomFloating)
-            Text("Drag to position · ⇧-click to select several (drag one to move them all) · scroll to pan · pinch or +/− to zoom · ⌘-drag bypasses snapping. "
+            Text("Drag to position · arrow keys nudge (⇧ = 5 cm) · ⇧-click to select several (drag one to move them all) · scroll to pan · pinch or +/− to zoom · ⌘-drag bypasses snapping. "
                  + "Green = real monitor (positioning only), orange = real monitor shown in the glasses.")
                 .font(.caption2).foregroundStyle(.secondary)
         }

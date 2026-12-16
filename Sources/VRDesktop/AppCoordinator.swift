@@ -4106,6 +4106,9 @@ final class AppCoordinator: ObservableObject {
                                 vGapCM: Self.smallestGap(boxes, horizontal: false).map { $0 * 100 })
     }
 
+    /// Screens the Workspace page's arrow keys currently nudge (set by the page; not published).
+    var nudgeTargets: Set<UUID> = []
+
     /// Map drag of one screen in a group: move every member by the same yaw/pitch change.
     func groupDrag(_ ids: Set<UUID>, moved: VirtualScreenConfig) {
         guard var ws = editingWorkspace,
