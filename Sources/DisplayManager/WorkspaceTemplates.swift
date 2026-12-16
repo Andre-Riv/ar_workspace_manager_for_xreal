@@ -8,6 +8,9 @@ import Foundation
 public enum WorkspaceTemplate: String, CaseIterable, Identifiable, Sendable {
     case singleFocus
     case fourSquare
+    case fourSphere
+    case fourCorner
+    case triangle
     case tripleCurved
     case stackedDuo
     case devCockpit
@@ -23,6 +26,9 @@ public enum WorkspaceTemplate: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .singleFocus:  return "Single Focus"
         case .fourSquare:   return "4 Screens — Square"
+        case .fourSphere:   return "4 Screens — Sphere"
+        case .fourCorner:   return "4 Screens — Corner"
+        case .triangle:     return "3 Screens — Triangle"
         case .tripleCurved: return "Triple Curved"
         case .stackedDuo:   return "Stacked Duo"
         case .devCockpit:   return "Dev Cockpit"
@@ -38,6 +44,9 @@ public enum WorkspaceTemplate: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .singleFocus:  return "One big screen at the readable sweet spot"
         case .fourSquare:   return "2×2 grid in front, gently curved"
+        case .fourSphere:   return "2×2 on one surface, edges wrapping gently toward you"
+        case .fourCorner:   return "2×2 folded like an inside room corner"
+        case .triangle:     return "One centred on top, two side by side below"
         case .tripleCurved: return "Three screens wrapped in a front arc"
         case .stackedDuo:   return "Two screens stacked vertically"
         case .devCockpit:   return "Big center + two side panels"
@@ -50,7 +59,9 @@ public enum WorkspaceTemplate: String, CaseIterable, Identifiable, Sendable {
 
     /// Build a fresh workspace for this template (new UUIDs throughout).
     public func makeWorkspace() -> Workspace {
-        Workspace(name: title, virtualScreens: screens())
+        Workspace(name: title, virtualScreens: screens(),
+                  sphereWall: self == .fourSphere || self == .triangle,
+                  cornerWall: self == .fourCorner)
     }
 
     /// A 1080p tile, curved toward the viewer by default (`autoCurveH`). Keeps the layout tables terse.
@@ -78,6 +89,39 @@ public enum WorkspaceTemplate: String, CaseIterable, Identifiable, Sendable {
                 tile("Top-Right",    yaw:  20, pitch:  12, dist: 1.4, scale: 0.62),
                 tile("Bottom-Left",  yaw: -20, pitch: -12, dist: 1.4, scale: 0.62),
                 tile("Bottom-Right", yaw:  20, pitch: -12, dist: 1.4, scale: 0.62),
+            ]
+
+        case .fourSphere:
+            // Same 2×2 footprint as fourSquare, but flat tiles laid onto one shared sphere-wall
+            // surface (Workspace.sphereWall) instead of each tile curving and turning on its own.
+            // Each tile is 0.992 × 0.558 m on the wall at 1.4 m; ±19.69° yaw / ±10.81° pitch put the
+            // tile centres 0.501 m / 0.284 m off-axis → an even ~1 cm seam both ways (the ±20°/±12°
+            // square values left 2.7 cm across but 7.5 cm between rows).
+            return [
+                tile("Top-Left",     yaw: -19.69, pitch:  10.81, dist: 1.4, scale: 0.62, curved: false),
+                tile("Top-Right",    yaw:  19.69, pitch:  10.81, dist: 1.4, scale: 0.62, curved: false),
+                tile("Bottom-Left",  yaw: -19.69, pitch: -10.81, dist: 1.4, scale: 0.62, curved: false),
+                tile("Bottom-Right", yaw:  19.69, pitch: -10.81, dist: 1.4, scale: 0.62, curved: false),
+            ]
+
+        case .fourCorner:
+            // fourSphere's footprint (even ~1 cm seams on the wall) on a corner-wall surface
+            // (Workspace.cornerWall): left pair on the left half, right pair on the right half.
+            return [
+                tile("Top-Left",     yaw: -19.69, pitch:  10.81, dist: 1.4, scale: 0.62, curved: false),
+                tile("Top-Right",    yaw:  19.69, pitch:  10.81, dist: 1.4, scale: 0.62, curved: false),
+                tile("Bottom-Left",  yaw: -19.69, pitch: -10.81, dist: 1.4, scale: 0.62, curved: false),
+                tile("Bottom-Right", yaw:  19.69, pitch: -10.81, dist: 1.4, scale: 0.62, curved: false),
+            ]
+
+        case .triangle:
+            // One tile centred on top; two below, split at the centre line. Same 0.992 × 0.558 m
+            // tiles at 1.4 m with ~1 cm seams: top centre 0.284 m up (yaw 0 → pitch 11.47°), bottom
+            // centres ±0.501 m across / 0.284 m down (±19.69° / −10.81°, as in fourSphere).
+            return [
+                tile("Top",          yaw:      0, pitch:  11.47, dist: 1.4, scale: 0.62, curved: false),
+                tile("Bottom-Left",  yaw: -19.69, pitch: -10.81, dist: 1.4, scale: 0.62, curved: false),
+                tile("Bottom-Right", yaw:  19.69, pitch: -10.81, dist: 1.4, scale: 0.62, curved: false),
             ]
 
         case .tripleCurved:

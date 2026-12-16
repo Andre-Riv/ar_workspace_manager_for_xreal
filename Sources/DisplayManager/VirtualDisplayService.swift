@@ -168,12 +168,31 @@ public struct Workspace: Codable, Identifiable, Hashable, Sendable {
     public var stacks: [HUDStack]
     /// The HUD profile this workspace displays (nil = use the first profile).
     public var hudProfileID: UUID?
+    /// Flat wall: anchored screens sit on one forward-facing plane (like a monitor wall) instead of
+    /// each being turned to face the viewer. Yaw/pitch still choose where each screen's centre is.
+    public var flatWall: Bool
+    /// Sphere wall: like `flatWall` (one shared surface, screens not turned individually), but the
+    /// surface is a section of a large sphere so the outer edges wrap gently toward the viewer.
+    /// Takes precedence over `flatWall`.
+    public var sphereWall: Bool
+    /// Sphere wall curve strength, 0…1: 0 = flat wall, 1 = sphere centred on the eye (radius =
+    /// screen distance). Radius = distance / strength.
+    public var wallCurve: Double
+    /// Corner wall: like `flatWall`, but the surface is folded down a vertical crease straight ahead
+    /// (an inside room corner): the left and right halves are flat and turned toward the viewer.
+    /// Takes precedence over `sphereWall` / `flatWall`.
+    public var cornerWall: Bool
+    /// Corner wall: how far each half is turned, degrees. Positive = inside corner (halves turn
+    /// toward you), negative = outside corner (halves angle away); 0 = flat, ±45 = a true 90° corner.
+    public var cornerAngle: Double
 
     public init(id: UUID = UUID(), name: String,
                 virtualScreens: [VirtualScreenConfig] = [],
                 physicalInAR: [String: VirtualScreenConfig] = [:],
                 widgets: [HUDWidget] = [], stacks: [HUDStack] = [],
-                hudProfileID: UUID? = nil) {
+                hudProfileID: UUID? = nil, flatWall: Bool = false,
+                sphereWall: Bool = false, wallCurve: Double = 0.3,
+                cornerWall: Bool = false, cornerAngle: Double = 30) {
         self.id = id
         self.name = name
         self.virtualScreens = virtualScreens
@@ -181,6 +200,11 @@ public struct Workspace: Codable, Identifiable, Hashable, Sendable {
         self.widgets = widgets
         self.stacks = stacks
         self.hudProfileID = hudProfileID
+        self.flatWall = flatWall
+        self.sphereWall = sphereWall
+        self.wallCurve = wallCurve
+        self.cornerWall = cornerWall
+        self.cornerAngle = cornerAngle
     }
 
     // Custom decoding so workspaces saved before widgets existed still load.
@@ -193,6 +217,11 @@ public struct Workspace: Codable, Identifiable, Hashable, Sendable {
         widgets = try c.decodeIfPresent([HUDWidget].self, forKey: .widgets) ?? []
         stacks = try c.decodeIfPresent([HUDStack].self, forKey: .stacks) ?? []
         hudProfileID = try c.decodeIfPresent(UUID.self, forKey: .hudProfileID)
+        flatWall = try c.decodeIfPresent(Bool.self, forKey: .flatWall) ?? false
+        sphereWall = try c.decodeIfPresent(Bool.self, forKey: .sphereWall) ?? false
+        wallCurve = try c.decodeIfPresent(Double.self, forKey: .wallCurve) ?? 0.3
+        cornerWall = try c.decodeIfPresent(Bool.self, forKey: .cornerWall) ?? false
+        cornerAngle = try c.decodeIfPresent(Double.self, forKey: .cornerAngle) ?? 30
     }
 }
 

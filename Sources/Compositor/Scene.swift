@@ -23,6 +23,72 @@ public struct CanvasTile {
 
 /// One screen placed in the AR scene, centred at (yaw, pitch) and bent onto a
 /// (optionally doubly-)curved surface in front of the viewer.
+/// Shared-surface "wall" geometry (flat wall and sphere wall), used by the renderer and by gaze
+/// hit-testing so the cursor lands where the screens are actually drawn.
+///
+/// Wall coordinates (x, y) are metres on the flat wall plane z = -distance (x right, y up).
+/// Sphere wall: radius R = distance / strength, centred on the forward axis so the sphere touches
+/// the flat wall straight ahead; wall coordinates map to it by arc length (x → azimuth, y →
+/// elevation), so screen sizes and the gaps between them are preserved, and the middle reads flat
+/// while the edges wrap toward the viewer. strength 1 = sphere centred on the eye.
+public enum WallGeometry {
+    /// Where a screen's yaw/pitch line of sight meets the wall plane.
+    public static func centre(yaw: Float, pitch: Float, distance: Float) -> SIMD2<Float> {
+        let qYaw = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
+        let qPitch = simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+        let dir = qYaw.act(qPitch.act(SIMD3<Float>(0, 0, -1)))
+        let p = dir * (distance / max(0.05, -dir.z))
+        return SIMD2(p.x, p.y)
+    }
+
+    /// World point for wall coordinates. A non-zero `corner` (radians) folds the wall down a
+    /// vertical crease straight ahead instead; each half stays flat. Positive = inside room corner
+    /// (outer edges turn toward the viewer); negative = outside corner (like the corner of a
+    /// building: crease nearest, each half angling away). Lengths along the wall are preserved.
+    public static func point(_ w: SIMD2<Float>, distance: Float, strength: Float,
+                             corner: Float = 0) -> SIMD3<Float> {
+        if abs(corner) > 0.0001 {
+            return SIMD3(w.x * cosf(corner), w.y, -distance + abs(w.x) * sinf(corner))
+        }
+        guard strength > 0.001 else { return SIMD3(w.x, w.y, -distance) }
+        let R = distance / min(1, strength)
+        let c = SIMD3<Float>(0, 0, R - distance)          // sphere centre (at/behind the eye)
+        let phi = w.x / R, theta = w.y / R
+        return c + R * SIMD3(sinf(phi) * cosf(theta), sinf(theta), -cosf(phi) * cosf(theta))
+    }
+
+    /// Wall coordinates where a ray from the eye along `gaze` hits the surface (nil if it misses).
+    public static func hit(gaze: SIMD3<Float>, distance: Float, strength: Float,
+                           corner: Float = 0) -> SIMD2<Float>? {
+        let g = simd_normalize(gaze)
+        if abs(corner) > 0.0001 {
+            // Half-plane on the gaze's side: P = (s·t·cos a, y, −d + t·sin a), t ≥ 0.
+            let s: Float = g.x < 0 ? -1 : 1
+            let denom = g.z - s * g.x * tanf(corner)
+            guard denom < -1e-5 else { return nil }
+            let k = -distance / denom
+            return SIMD2(g.x * k / cosf(corner), g.y * k)
+        }
+        guard strength > 0.001 else {
+            guard g.z < -1e-4 else { return nil }
+            let p = g * (distance / -g.z)
+            return SIMD2(p.x, p.y)
+        }
+        let R = distance / min(1, strength)
+        let c = SIMD3<Float>(0, 0, R - distance)
+        // |t·g − c|² = R²  →  t² − 2t(g·c) + |c|² − R² = 0; the eye is inside, take the + root.
+        let b = simd_dot(g, c)
+        let disc = b * b - (simd_dot(c, c) - R * R)
+        guard disc >= 0 else { return nil }
+        let t = b + disc.squareRoot()
+        guard t > 0 else { return nil }
+        let rel = (g * t - c) / R
+        let theta = asinf(max(-1, min(1, rel.y)))
+        let phi = atan2f(rel.x, -rel.z)
+        return SIMD2(phi * R, theta * R)
+    }
+}
+
 public struct SceneScreen: Identifiable {
     public let id: UUID
     public var yaw: Float           // radians, negative = left
@@ -40,6 +106,13 @@ public struct SceneScreen: Identifiable {
     /// baked into the arc angle), so several screens at the same distance tile into a single
     /// continuous curved surface instead of each curving around its own centre.
     public var cylindrical: Bool
+    /// Flat wall: the screen lies in the forward-facing plane at `distance` (no rotation toward
+    /// the viewer), centred where the yaw/pitch line of sight meets that plane. Curve is ignored.
+    public var flatWall: Bool = false
+    /// With `flatWall`: bend the shared wall onto a sphere section (see WallGeometry). 0 = flat.
+    public var sphereStrength: Float = 0
+    /// With `flatWall`: fold the shared wall into an inside corner (radians per half). 0 = none.
+    public var cornerAngle: Float = 0
     public var textureProvider: () -> MTLTexture?
 
     /// Wide-canvas atlas: when `canvasTiles` is non-empty this screen is a single merged
@@ -123,6 +196,13 @@ public struct SceneScreen: Identifiable {
 
     /// Total horizontal / vertical subtended angles (radians).
     private var angles: (x: Float, y: Float) {
+        if flatWall && !cylindrical && !isCanvas {
+            // Only used to pick tessellation density: a sphere wall needs a mesh, a flat one a quad.
+            // A corner fold needs columns so a screen straddling the crease bends with it.
+            if abs(cornerAngle) > 0.0001 { return (0.01, 0) }
+            guard sphereStrength > 0.001 else { return (0, 0) }
+            return (widthMeters * sphereStrength / distance, height * sphereStrength / distance)
+        }
         // Horizontal curve only: auto = natural sphere arc (width / distance, so closer
         // screens curve more); manual = curve amount × arc-per-unit. Vertical stays flat.
         // Cylindrical (unified canvas) always follows the natural arc on the shared cylinder.
@@ -194,6 +274,14 @@ public struct SceneScreen: Identifiable {
             return simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0)).act(local)
         }
 
+        if flatWall {
+            // Lay the screen, unrotated, on the shared wall: centred where its yaw/pitch line of
+            // sight meets the wall plane, then (sphere wall) bent onto the sphere section.
+            let c = WallGeometry.centre(yaw: yaw, pitch: pitch, distance: distance)
+            let w = c + SIMD2((u - 0.5) * widthMeters, (0.5 - v) * height)
+            return WallGeometry.point(w, distance: distance, strength: sphereStrength, corner: cornerAngle)
+        }
+
         var x: Float, y: Float
         var zDev: Float = 0 // forward deviation from the flat plane at -distance
 
@@ -230,8 +318,8 @@ public struct SceneScreen: Identifiable {
         let corner = point(u: 0, v: 0, thetaX: thetaX, thetaY: thetaY) // exact top-left
         // Orient the label using the screen's placement rotation (exact for flat screens; a close
         // approximation near the corner of curved ones).
-        let rot = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0))
-            * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+        let rot = flatWall ? simd_quatf(angle: 0, axis: SIMD3(0, 1, 0))
+            : simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
         let right = rot.act(SIMD3<Float>(1, 0, 0))
         let up = rot.act(SIMD3<Float>(0, 1, 0))
         let lh = max(0.05, height * 0.09)          // label height: ~9% of the screen height

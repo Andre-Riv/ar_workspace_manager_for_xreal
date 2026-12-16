@@ -1953,9 +1953,34 @@ final class AppCoordinator: ObservableObject {
             let head = IMUService.shared.poseStore.latest().orientation
             gaze = simd_normalize(head.act(SIMD3<Float>(0, 0, -1)))
         }
-        // Rotate the gaze into the screen's local frame (undo its yaw/pitch placement).
         let qYaw = simd_quatf(angle: Float(s.yawDegrees * .pi / 180), axis: SIMD3(0, 1, 0))
         let qPitch = simd_quatf(angle: Float(s.pitchDegrees * .pi / 180), axis: SIMD3(1, 0, 0))
+
+        // Flat / sphere wall: screens lie unrotated on one shared surface (see WallGeometry), so
+        // hit-test the gaze against that surface and convert to the screen's wall coordinates.
+        if s.placement != .floating, let ws = workspaceStore.activeWorkspace,
+           ws.flatWall || ws.sphereWall || ws.cornerWall {
+            let widthMeters = Float(s.width) / 1920.0 * 1.6 * Float(s.scale)
+            let heightMeters = widthMeters / max(0.0001, Float(s.width) / Float(max(1, s.height)))
+            let distance = Float(s.distanceMeters)
+            let strength: Float = ws.sphereWall && !ws.cornerWall ? Float(ws.wallCurve) : 0
+            let corner: Float = ws.cornerWall ? Float(ws.cornerAngle * .pi / 180) : 0
+            guard let hit = WallGeometry.hit(gaze: gaze, distance: distance, strength: strength,
+                                             corner: corner) else { return nil }
+            let centre = WallGeometry.centre(yaw: Float(s.yawDegrees * .pi / 180),
+                                             pitch: Float(s.pitchDegrees * .pi / 180), distance: distance)
+            let u = 0.5 + (hit.x - centre.x) / widthMeters
+            let v = 0.5 - (hit.y - centre.y) / heightMeters
+            let px = CGFloat(min(1, max(0, u))) * CGFloat(s.width)
+            let py = CGFloat(min(1, max(0, v))) * CGFloat(s.height)
+            return GazeReadout(screenName: s.name,
+                               displayID: displayID(forConfig: s),
+                               pixel: CGPoint(x: px.rounded(), y: py.rounded()),
+                               screenSize: CGSize(width: s.width, height: s.height),
+                               offScreen: u < 0 || u > 1 || v < 0 || v > 1)
+        }
+
+        // Rotate the gaze into the screen's local frame (undo its yaw/pitch placement).
         let localDir = simd_normalize((qYaw * qPitch).inverse.act(gaze))
         guard localDir.z < -1e-4 else { return nil } // gaze pointing away from the surface
 
@@ -2339,6 +2364,13 @@ final class AppCoordinator: ObservableObject {
         )
         screen.labelText = config.name
         screen.labelImage = labelCGImage(for: config.name)
+        // Flat wall applies to anchored screens only; head-locked (floating) ones keep their placement.
+        let ws = workspaceStore.activeWorkspace
+        let anchored = config.placement != .floating
+        let corner = ws?.cornerWall ?? false
+        screen.flatWall = anchored && ((ws?.flatWall ?? false) || (ws?.sphereWall ?? false) || corner)
+        screen.sphereStrength = anchored && !corner && (ws?.sphereWall ?? false) ? Float(ws?.wallCurve ?? 0) : 0
+        screen.cornerAngle = anchored && corner ? Float((ws?.cornerAngle ?? 0) * .pi / 180) : 0
         // Transparent (black/see-through) screens get a dot-grid boundary reference while dragging.
         if config.background.kind == .transparent {
             screen.dotGridCells = SIMD2(Float(config.width) / 100, Float(config.height) / 100)
@@ -3543,6 +3575,56 @@ final class AppCoordinator: ObservableObject {
         }
         workspaceStore.save()
         objectWillChange.send()
+    }
+
+    /// How the workspace's anchored screens are shaped.
+    enum WallShape: String, CaseIterable, Identifiable {
+        case facing, flat, sphere, corner
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .facing: return "Each faces you"
+            case .flat:   return "Flat wall"
+            case .sphere: return "Sphere wall"
+            case .corner: return "Corner wall"
+            }
+        }
+    }
+
+    /// Wall shape / curve for the workspace being edited; re-renders live if AR is showing it.
+    var editingWallShape: WallShape {
+        guard let ws = editingWorkspace else { return .facing }
+        if ws.cornerWall { return .corner }
+        return ws.sphereWall ? .sphere : (ws.flatWall ? .flat : .facing)
+    }
+    var editingWallCurve: Double { editingWorkspace?.wallCurve ?? 0.3 }
+    var editingCornerAngle: Double { editingWorkspace?.cornerAngle ?? 30 }
+
+    func setEditingCornerAngle(_ value: Double) {
+        guard var ws = editingWorkspace else { return }
+        ws.cornerAngle = min(45, max(-45, value))
+        commitWallChange(ws)
+    }
+
+    func setEditingWallShape(_ shape: WallShape) {
+        guard var ws = editingWorkspace, editingWallShape != shape else { return }
+        ws.flatWall = shape == .flat
+        ws.sphereWall = shape == .sphere
+        ws.cornerWall = shape == .corner
+        commitWallChange(ws)
+    }
+
+    func setEditingWallCurve(_ value: Double) {
+        guard var ws = editingWorkspace else { return }
+        ws.wallCurve = min(1, max(0.05, value))
+        commitWallChange(ws)
+    }
+
+    private func commitWallChange(_ ws: Workspace) {
+        workspaceStore.updateWorkspace(ws)
+        workspaceStore.save()
+        objectWillChange.send()
+        if arActive, ws.id == workspaceStore.activeWorkspaceID { applyRenderedScene() }
     }
 
     func renameActiveWorkspace(_ name: String) {

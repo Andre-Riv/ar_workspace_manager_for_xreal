@@ -263,6 +263,44 @@ struct ControlPanelView: View {
     /// workspace's anchored screens are rendered (one merged curved surface vs individual quads).
     private var wideCanvasControls: some View {
         VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Screen shape").frame(width: 110, alignment: .leading).font(.caption)
+                Picker("", selection: Binding(
+                    get: { coordinator.editingWallShape },
+                    set: { coordinator.setEditingWallShape($0) })) {
+                    ForEach(AppCoordinator.WallShape.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+            }
+            .disabled(coordinator.wideCanvas && !coordinator.stereoEnabled)
+            .help("Each faces you: every screen turns toward you. Flat wall: all anchored screens on one "
+                  + "flat forward-facing surface, like a monitor wall. Sphere wall: one surface that reads "
+                  + "flat in the middle and wraps gently toward you at the edges. Corner wall: folded down "
+                  + "the middle like an inside room corner. Off while Wide curved canvas is on.")
+            if coordinator.editingWallShape == .sphere && !(coordinator.wideCanvas && !coordinator.stereoEnabled) {
+                HStack {
+                    Text("Wall curve").frame(width: 110, alignment: .leading).font(.caption)
+                    Slider(value: Binding(
+                        get: { coordinator.editingWallCurve },
+                        set: { coordinator.setEditingWallCurve($0) }), in: 0.05...1)
+                    Text(String(format: "%.2f", coordinator.editingWallCurve))
+                        .frame(width: 44).font(.caption).monospacedDigit()
+                }
+                .help("0.05 ≈ flat wall … 1 = a sphere centred on your eyes. Updates live in AR.")
+            }
+            if coordinator.editingWallShape == .corner && !(coordinator.wideCanvas && !coordinator.stereoEnabled) {
+                HStack {
+                    Text("Corner angle").frame(width: 110, alignment: .leading).font(.caption)
+                    Slider(value: Binding(
+                        get: { coordinator.editingCornerAngle },
+                        set: { coordinator.setEditingCornerAngle($0) }), in: -45...45)
+                    Text(String(format: "%.0f°", coordinator.editingCornerAngle))
+                        .frame(width: 44).font(.caption).monospacedDigit()
+                }
+                .help("Positive: inside corner — the sides turn toward you, like a room corner. Negative: "
+                      + "outside corner — the middle is nearest and each side angles away. 0° = flat wall, "
+                      + "±45° = a true 90° corner. Updates live in AR.")
+            }
             Toggle("Wide curved canvas", isOn: $coordinator.wideCanvas)
                 .font(.caption)
                 .disabled(coordinator.stereoEnabled)
