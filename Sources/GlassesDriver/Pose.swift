@@ -87,6 +87,10 @@ public final class PoseStore: @unchecked Sendable {
     private let lock = NSLock()
     private var pose: Pose = .identity
     private var referenceInverse = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+    /// Head-move boost: head turns (left/right) and tilts (up/down) are multiplied by these
+    /// (1 = off), so a smaller head movement reaches a screen further out. Roll is unchanged.
+    private var turnGain: Float = 1
+    private var tiltGain: Float = 1
     private var _sampleCount: UInt64 = 0
 
     public init() {}
@@ -101,8 +105,28 @@ public final class PoseStore: @unchecked Sendable {
     public func latest() -> Pose {
         lock.lock(); defer { lock.unlock() }
         var p = pose
-        p.orientation = referenceInverse * p.orientation
+        p.orientation = Self.boosted(referenceInverse * p.orientation, turn: turnGain, tilt: tiltGain)
         return p
+    }
+
+    /// Scale the head's yaw and pitch, keeping its roll: o = Ry(yaw)·Rx(pitch)·roll →
+    /// Ry(turn·yaw)·Rx(tilt·pitch)·roll. Pitch is kept short of straight up/down.
+    static func boosted(_ o: simd_quatf, turn: Float, tilt: Float) -> simd_quatf {
+        guard abs(turn - 1) > 0.001 || abs(tilt - 1) > 0.001 else { return o }
+        let f = o.act(SIMD3<Float>(0, 0, -1))
+        let yaw = atan2f(-f.x, -f.z)                               // positive = left
+        let pitch = asinf(max(-1, min(1, f.y)))                    // positive = up
+        let yAxis = SIMD3<Float>(0, 1, 0), xAxis = SIMD3<Float>(1, 0, 0)
+        let roll = (simd_quatf(angle: yaw, axis: yAxis) * simd_quatf(angle: pitch, axis: xAxis)).inverse * o
+        let limit: Float = 85 * .pi / 180
+        let p2 = max(-limit, min(limit, pitch * tilt))
+        return simd_normalize(simd_quatf(angle: yaw * turn, axis: yAxis) * simd_quatf(angle: p2, axis: xAxis) * roll)
+    }
+
+    public func setBoost(turn: Float, tilt: Float) {
+        lock.lock(); defer { lock.unlock() }
+        turnGain = max(1, min(2, turn))
+        tiltGain = max(1, min(2, tilt))
     }
 
     public var sampleCount: UInt64 {

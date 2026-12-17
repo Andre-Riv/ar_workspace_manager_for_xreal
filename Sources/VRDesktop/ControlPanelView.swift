@@ -555,6 +555,16 @@ struct ControlPanelView: View {
         }
     }
 
+    private func boostSlider(_ label: String, _ value: Binding<Double>, help: String) -> some View {
+        HStack {
+            Text(label).font(.caption).frame(width: 108, alignment: .leading)
+            Slider(value: value, in: 1.0...1.6, step: 0.05)
+            Text(value.wrappedValue < 1.001 ? "off" : String(format: "%.2f×", value.wrappedValue))
+                .font(.caption).monospacedDigit().frame(width: 50, alignment: .trailing)
+        }
+        .help(help)
+    }
+
     /// Per-screen comfort: apparent text size (100% = the reference), whether the screen fits in the
     /// glasses' view at once, and how far you turn / look up or down to face it.
     private var comfortCard: some View {
@@ -1473,6 +1483,11 @@ struct ControlPanelView: View {
                 .padding(.leading, 18)
                 .help("How long the mouse must be untouched before the cursor follows. Longer = less likely to interrupt you.")
             }
+            boostSlider("Turn boost", $coordinator.headTurnBoost,
+                        help: "Multiplies left/right head turns — at 1.5× a 13° turn reaches a screen 20° to the side. "
+                            + "Can feel odd at first; 1.2–1.3× is a gentle start.")
+            boostSlider("Tilt boost", $coordinator.headTiltBoost,
+                        help: "Multiplies up/down head tilts — at 1.5× tilting 8° up reaches a screen 12° above eye level.")
             Toggle("Fill the screen when moving a window (⌃⌥W)", isOn: $coordinator.fillScreenOnMove)
                 .font(.caption)
                 .help("On: a window moved with ⌃⌥W resizes to fill the target screen. Off: it keeps "

@@ -353,6 +353,21 @@ final class AppCoordinator: ObservableObject {
     }
     private var gazeFollowTimer: Timer?
     private var gazeFollowCandidate: (id: UUID, since: Date)?
+    /// Head-move boost: multiplies head turns (left/right) and tilts (up/down), 1 = off, so screens
+    /// further out are reached with less neck movement. Applied in PoseStore, so rendering and gaze
+    /// hit-testing stay consistent.
+    @Published var headTurnBoost: Double = UserDefaults.standard.object(forKey: "headTurnBoost") == nil
+        ? 1.0 : UserDefaults.standard.double(forKey: "headTurnBoost") {
+        didSet { UserDefaults.standard.set(headTurnBoost, forKey: "headTurnBoost"); applyHeadBoost() }
+    }
+    @Published var headTiltBoost: Double = UserDefaults.standard.object(forKey: "headTiltBoost") == nil
+        ? 1.0 : UserDefaults.standard.double(forKey: "headTiltBoost") {
+        didSet { UserDefaults.standard.set(headTiltBoost, forKey: "headTiltBoost"); applyHeadBoost() }
+    }
+    private func applyHeadBoost() {
+        IMUService.shared.poseStore.setBoost(turn: Float(headTurnBoost), tilt: Float(headTiltBoost))
+    }
+
     /// How long the gaze must rest on a new screen before the cursor follows (seconds).
     @Published var gazeFollowDwell: Double = UserDefaults.standard.object(forKey: "gazeFollowDwell") == nil
         ? 0.35 : UserDefaults.standard.double(forKey: "gazeFollowDwell") {
@@ -527,6 +542,7 @@ final class AppCoordinator: ObservableObject {
         IMUService.shared.beta = Float(betaResponsiveness)
         IMUService.shared.driftCorrectionEnabled = driftCorrection
         IMUService.shared.biasCorrectionEnabled = biasDriftCorrection
+        applyHeadBoost()
         if defaults.object(forKey: "gyroYawBiasRate") != nil {
             IMUService.shared.gyroYawBiasRate = Float(defaults.double(forKey: "gyroYawBiasRate"))
         }
