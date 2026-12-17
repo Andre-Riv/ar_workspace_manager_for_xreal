@@ -368,8 +368,11 @@ struct ControlPanelView: View {
                     }
                 }
                 .frame(width: 400)
-                selectedDisplayDetail
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 14) {
+                    selectedDisplayDetail
+                    comfortCard
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
         .onAppear { installNudgeKeys(); syncNudgeTargets() }
@@ -552,6 +555,62 @@ struct ControlPanelView: View {
         }
     }
 
+    /// Per-screen comfort: apparent text size (100% = the reference), whether the screen fits in the
+    /// glasses' view at once, and how far you turn / look up or down to face it.
+    private var comfortCard: some View {
+        let screens = coordinator.editableScreens()
+            .filter { !coordinator.isPhysicalScreen($0.id) && $0.showInAR }
+        return card("Comfort", "figure.seated.side") {
+            VStack(alignment: .leading, spacing: 6) {
+                if screens.isEmpty {
+                    Text("No screens shown in AR.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                        GridRow {
+                            Text("Screen"); Text("Text"); Text("Size"); Text("Turn"); Text("Up/down")
+                        }
+                        .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        ForEach(screens, id: \VirtualScreenConfig.id) { s in
+                            comfortRow(s)
+                        }
+                    }
+                    Text("Text 100% = the size you've been using. Orange: text noticeably bigger/smaller, "
+                         + "screen bigger than the view (\(Int(AppCoordinator.viewFieldDegrees.w))×\(Int(AppCoordinator.viewFieldDegrees.h))°), "
+                         + "or a big tilt (over 25° up/down). Size and Distance change text size; resolution changes how much fits.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        Button("Match text size (all)") {
+                            coordinator.matchTextSize(Set(screens.map(\.id)))
+                        }
+                        .controlSize(.small)
+                        .help("Set every screen's scale so text and buttons look the same size (100%) on all of them.")
+                    }
+                }
+            }
+        }
+    }
+
+    private func comfortRow(_ s: VirtualScreenConfig) -> some View {
+        let c: AppCoordinator.ScreenComfort = coordinator.comfort(s)
+        let floating = s.placement == .floating
+        let side = s.yawDegrees > 0.5 ? "L" : (s.yawDegrees < -0.5 ? "R" : "")
+        let turn = floating ? "—" : String(format: "%.0f° ", abs(s.yawDegrees)) + side
+        let tilt = floating ? "—" : String(format: "%+.0f°", s.pitchDegrees)
+        let textColor: Color = abs(c.textPercent - 100) > 12 ? .orange : .primary
+        let sizeColor: Color = c.fitsView ? .primary : .orange
+        let tiltColor: Color = c.farTilt ? .orange : .primary
+        return GridRow {
+            Text(s.name).lineLimit(1)
+            Text(String(format: "%.0f%%", c.textPercent)).foregroundStyle(textColor)
+            Text(String(format: "%.0f×%.0f°", c.widthDeg, c.heightDeg)).foregroundStyle(sizeColor)
+            Text(turn)
+            Text(tilt).foregroundStyle(tiltColor)
+        }
+        .font(.caption.monospacedDigit())
+    }
+
     /// Group controls: every change applies to all selected screens, mirrored around the group's
     /// centre (sizes grow outward, gaps open symmetrically), live in AR.
     @ViewBuilder private func groupDetail(_ ids: Set<UUID>) -> some View {
@@ -569,6 +628,8 @@ struct ControlPanelView: View {
                     groupSlider("Distance", value: st.distance, range: 0.5...4, format: "%.2f m") {
                         coordinator.groupApply(ids, .distance($0))
                     }
+                    Text("Size and Distance change how big text looks — see Comfort below.")
+                        .font(.caption2).foregroundStyle(.secondary)
                     if let g = st.hGapCM {
                         groupSlider("Horizontal gap", value: g, range: 0...30, format: "%.1f cm") {
                             coordinator.groupApply(ids, .hGap($0))

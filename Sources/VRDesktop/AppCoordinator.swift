@@ -4133,6 +4133,48 @@ final class AppCoordinator: ObservableObject {
         liveUpdateScreens()
     }
 
+    // MARK: Comfort (text size + how far you turn to see a screen)
+
+    /// The glasses' rendered field of view (GlassesRenderer: 23° vertical at 16:9).
+    static let viewFieldDegrees = (w: 39.6, h: 23.0)
+
+    /// Reference text size, in macOS points per degree of view: a 1920-point-wide screen at scale
+    /// 0.62 and 1.4 m (the original 4-screen tiles). Text/buttons look this big at 100%.
+    /// Note: with the app's sizing (metres = width/1920 × 1.6 × scale), text size depends on scale ÷
+    /// distance, not on resolution — a lower resolution gives a smaller screen at the same text size.
+    static let referencePointsPerDegree: Double = 1920 / (2 * atan(1.6 * 0.62 / 2 / 1.4) * 180 / .pi)
+
+    struct ScreenComfort {
+        var textPercent: Double      // apparent text size vs the reference (100 = reference)
+        var widthDeg, heightDeg: Double
+        var fitsView: Bool           // the whole screen fits in the glasses' view at once
+        var farTilt: Bool            // centre more than 25° up or down — a big neck tilt
+    }
+
+    func comfort(_ c: VirtualScreenConfig) -> ScreenComfort {
+        let a = LayoutGeometry.angularSize(c)
+        return ScreenComfort(textPercent: Double(c.width) / max(0.1, a.w) / Self.referencePointsPerDegree * 100,
+                             widthDeg: a.w, heightDeg: a.h,
+                             fitsView: a.w <= Self.viewFieldDegrees.w + 0.1 && a.h <= Self.viewFieldDegrees.h + 0.1,
+                             farTilt: c.placement == .anchored && abs(c.pitchDegrees) > 25)
+    }
+
+    /// Set each screen's scale so its text is exactly the reference size (resolution and distance
+    /// unchanged, so no display is recreated). The screen's physical size changes accordingly.
+    func matchTextSize(_ ids: Set<UUID>) {
+        guard var ws = editingWorkspace else { return }
+        func fix(_ c: inout VirtualScreenConfig) {
+            let targetDeg = Double(c.width) / Self.referencePointsPerDegree
+            let meters = 2 * c.distanceMeters * tan(targetDeg / 2 * .pi / 180)
+            c.scale = (meters / (Double(c.width) / 1920.0 * 1.6) * 1000).rounded() / 1000
+        }
+        for i in ws.virtualScreens.indices where ids.contains(ws.virtualScreens[i].id) { fix(&ws.virtualScreens[i]) }
+        workspaceStore.updateWorkspace(ws)
+        workspaceStore.save()
+        objectWillChange.send()
+        if arActive && editingIsActiveWorkspace { liveUpdateScreens() }
+    }
+
     // MARK: Group editing (several screens changed together, mirrored around the group's centre)
 
     /// Current shared values for a selection of screens, for the group controls.
