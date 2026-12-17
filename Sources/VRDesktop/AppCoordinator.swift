@@ -334,6 +334,70 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
+    /// Window guard: while AR runs, move other apps' windows off the glasses' own display (its real
+    /// desktop is hidden behind the AR view) onto an AR screen, taking full-screen ones out of full
+    /// screen first — a full-screen Space there would cover the AR view entirely.
+    @Published var keepWindowsOffGlasses: Bool = UserDefaults.standard.object(forKey: "keepWindowsOffGlasses") == nil
+        ? true : UserDefaults.standard.bool(forKey: "keepWindowsOffGlasses") {
+        didSet {
+            UserDefaults.standard.set(keepWindowsOffGlasses, forKey: "keepWindowsOffGlasses")
+            updateWindowGuard()
+        }
+    }
+    private var windowGuardTimer: Timer?
+    private var windowGuardAttempts: [CGWindowID: Int] = [:]
+    private var windowGuardPending: Set<CGWindowID> = []
+
+    private func updateWindowGuard() {
+        let want = arActive && keepWindowsOffGlasses
+        if want, windowGuardTimer == nil {
+            windowGuardTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.windowGuardTick() }
+            }
+        } else if !want {
+            windowGuardTimer?.invalidate()
+            windowGuardTimer = nil
+            windowGuardAttempts = [:]
+            windowGuardPending = []
+        }
+    }
+
+    private func windowGuardTick() {
+        guard arActive, keepWindowsOffGlasses, glassesDisplayID != 0, hasAccessibilityPermission,
+              !switchingDisplayMode else { return }
+        // Where to send them: the screen you're looking at, else the first AR screen, else the main display.
+        let looked = lookedAtConfig().map { displayID(forConfig: $0) } ?? 0
+        let target: CGDirectDisplayID = looked != 0 && looked != glassesDisplayID ? looked
+            : (virtualDisplays.active.values.map(\.displayID).min() ?? CGMainDisplayID())
+        guard target != glassesDisplayID else { return }
+        for item in WindowMover.windowsOnDisplay(glassesDisplayID) where !windowGuardPending.contains(item.id) {
+            let tries = windowGuardAttempts[item.id, default: 0]
+            guard tries < 3 else { continue }          // don't fight an app that keeps putting it back
+            windowGuardAttempts[item.id] = tries + 1
+            if WindowMover.exitFullScreen(item) {
+                // Wait for the full-screen exit animation before moving the window.
+                windowGuardPending.insert(item.id)
+                DebugLog.shared.log("window guard: '\(item.appName)' was full screen on the glasses — exiting")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    guard let self else { return }
+                    self.windowGuardPending.remove(item.id)
+                    if let again = WindowMover.windowsOnDisplay(self.glassesDisplayID).first(where: { $0.id == item.id }) {
+                        self.moveOffGlasses(again, to: target)
+                    }
+                }
+            } else {
+                moveOffGlasses(item, to: target)
+            }
+        }
+    }
+
+    private func moveOffGlasses(_ item: WinItem, to target: CGDirectDisplayID) {
+        guard WindowMover.move(item, toDisplay: target, fill: false) else { return }
+        let name = configName(forDisplayID: target) ?? "your screen"
+        DebugLog.shared.log("window guard: moved '\(item.appName)' off the glasses → \(name)")
+        flashGlassesToast("Moved \(item.appName) to \(name)")
+    }
+
     /// Keep the cursor off the AR output display while AR runs.
     @Published var confineCursor: Bool = UserDefaults.standard.object(forKey: "confineCursor") == nil
         ? true : UserDefaults.standard.bool(forKey: "confineCursor") {
@@ -1993,6 +2057,7 @@ final class AppCoordinator: ObservableObject {
 
     private func updateCursorConfinement() {
         updateGazeFollow()
+        updateWindowGuard()
         guard arActive, confineCursor else { cursorConfiner.stop(); return }
         // Focused: confine the cursor INSIDE the focused display. Otherwise keep it OFF the glasses —
         // but never when the glasses are the main/only display (nowhere to send the cursor → lock).

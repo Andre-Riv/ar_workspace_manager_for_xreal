@@ -68,6 +68,51 @@ enum WindowMover {
         return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
     }
 
+    // MARK: Windows on a given display (window guard)
+
+    /// Other apps' normal windows whose centre is on `displayID` — on-screen ones, plus full-screen
+    /// windows there even when their Space isn't showing (they exactly fill the display).
+    /// Synchronous (CGWindowList), so it's cheap enough to poll.
+    static func windowsOnDisplay(_ displayID: CGDirectDisplayID) -> [WinItem] {
+        let bounds = CGDisplayBounds(displayID)
+        let own = ProcessInfo.processInfo.processIdentifier
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
+                                                    kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var items: [WinItem] = []
+        for w in list {
+            guard (w[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != own,
+                  let id = w[kCGWindowNumber as String] as? CGWindowID,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                  (w[kCGWindowAlpha as String] as? CGFloat ?? 1) > 0.01,
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular
+            else { continue }
+            let frame = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            guard frame.width > 120, frame.height > 80,
+                  bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
+            let onScreen = w[kCGWindowIsOnscreen as String] as? Bool ?? false
+            let fillsDisplay = abs(frame.width - bounds.width) < 2 && abs(frame.height - bounds.height) < 2
+            guard onScreen || fillsDisplay else { continue }
+            items.append(WinItem(id: id, appName: app.localizedName ?? "App",
+                                 title: w[kCGWindowName as String] as? String ?? "",
+                                 bundleID: app.bundleIdentifier, pid: pid, frame: frame, image: nil))
+        }
+        return items
+    }
+
+    /// Take `item`'s window out of macOS full screen (via the AXFullScreen attribute).
+    /// Returns true if it was full screen and the request was accepted.
+    static func exitFullScreen(_ item: WinItem) -> Bool {
+        let axApp = AXUIElementCreateApplication(item.pid)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement], let win = bestMatch(windows, item: item) else { return false }
+        var fs: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(win, "AXFullScreen" as CFString, &fs) == .success,
+              (fs as? Bool) == true else { return false }
+        return AXUIElementSetAttributeValue(win, "AXFullScreen" as CFString, kCFBooleanFalse) == .success
+    }
+
     // MARK: Move
 
     /// Move `item`'s window to `displayID`. When `fill`, also resize it to fill that display.

@@ -1460,6 +1460,11 @@ struct ControlPanelView: View {
                 .font(.caption)
             Toggle("Keep cursor off the AR screen", isOn: $coordinator.confineCursor)
                 .font(.caption)
+            Toggle("Keep windows off the AR screen", isOn: $coordinator.keepWindowsOffGlasses)
+                .font(.caption)
+                .help("While AR runs, windows that land on the glasses' own display (hidden behind the AR "
+                      + "view) are moved to the screen you're looking at. Full-screen ones are taken out of "
+                      + "full screen first, since they'd cover the AR view. Needs Accessibility.")
             Toggle("Cursor follows gaze (⌃⌥G)", isOn: $coordinator.cursorFollowsGaze)
                 .font(.caption)
                 .help("While AR runs: look at another screen for a moment with the mouse still, and "
